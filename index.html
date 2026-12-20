@@ -67,9 +67,74 @@ h2.pt{margin:0 0 12px;font-size:1.3rem;font-weight:800;color:var(--gold)}
 <footer>النتيجة تعتمد على وضوح الصورة. الإيصالات اللي في خانة "تنبيه" تتراجع يدويًا.</footer>
 <script>
 const AR='٠١٢٣٤٥٦٧٨٩',PERS='۰۱۲۳۴۵۶۷۸۹';
-const norm=s=>String(s||'').replace(/[٠-٩]/g,c=>AR.indexOf(c)).replace(/[۰-۹]/g,c=>PERS.indexOf(c)).replace(/٫/g,'.').replace(/٬/g,',');
+const norm=s=>String(s||'').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u0640]/g,'').replace(/[\uff10-\uff19]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xff10+48)).replace(/[٠-٩]/g,c=>AR.indexOf(c)).replace(/[۰-۹]/g,c=>PERS.indexOf(c)).replace(/٫/g,'.').replace(/٬/g,',').replace(/[\u00a0\u2007\u2009\u202f]/g,' ').replace(/(\d)[’'](?=\d{3}(?!\d))/g,'$1,');
 const dg=s=>norm(s).replace(/\D/g,'');
 const ACCS=[{name:'حساب الأهلي الائتمان',v:'1602200310785600011'},{name:'حساب الأهلي الجاري',v:'1603070310785600011'}];
+const parseAmt=x=>{
+  let t=norm(x).replace(/[^\d.,\s]/g,'').replace(/\s+/g,' ').trim().replace(/^[.,\s]+|[.,\s]+$/g,'');
+  if(t.includes(' ')){if(/^\d{1,3}( \d{3})+([.,]\d{1,2})?$/.test(t))t=t.replace(/ /g,'');else return null}
+  let v=null;
+  if(/^\d+$/.test(t))v=t;
+  else if(/^\d{1,3}([.,]\d{3})+$/.test(t))v=t.replace(/[.,]/g,'');
+  else if(/^\d{1,3}([.,]\d{3})+[.,]\d{1,2}$/.test(t)){const k=Math.max(t.lastIndexOf('.'),t.lastIndexOf(','));v=t.slice(0,k).replace(/[.,]/g,'')+'.'+t.slice(k+1)}
+  else if(/^\d+[.,]\d{1,2}$/.test(t))v=t.replace(',','.');
+  return v==null?null:parseFloat(v);
+};
+const fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:2})+' EGP';
+const NUM='(\\d{1,3}(?:[,. \\u00a0]\\d{3})+(?:[.,]\\d{1,2})?|\\d{1,9}(?:[.,]\\d{1,2})?)';
+const CURR='(?<![A-Za-z\\u0600-\\u06FF])(?:E\\s?[GC6]\\s?[PFRB]|E\\.?G\\.?P|جنيه|جنية|جنيها|ج\\.\\s?م|ج\\s?م|L\\.?\\s?E|£)(?![A-Za-z\\u0600-\\u06FF])';
+const LBL='(?:المبلغ(?:\\s+(?:الإجمالي|الاجمالي|المحول|المحوّل|المدفوع|المطلوب))*|القيمة|قيمة\\s+التحويل|الإجمالي|الاجمالي|Total(?:\\s+Amount)?|Amount|Value|Paid)';
+const AMT_RE1=new RegExp('(?<![\\d.,])'+NUM+'\\s*'+CURR,'gi');
+const AMT_RE2=new RegExp(CURR+'\\s*'+NUM+'(?![\\d,])','gi');
+const AMT_RE3=/(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?)(?![\d,])/g;
+const AMT_RE4=new RegExp(LBL+'\\s*[:：\\-–—]?\\s*'+NUM+'(?![\\d,])','gi');
+const AMT_RE5=new RegExp('(?<![\\d.,])'+NUM+'\\s*'+LBL,'gi');
+const MON='Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر';
+const BARE_RE=new RegExp('(?<![\\w@.,:/\\-])'+NUM+'(?![\\w@:/]|[.,]\\d)','g');
+/* آخر حل: أي رقم "عادي" مش تاريخ ولا وقت ولا إيميل ولا رقم حساب/مرجع */
+function bareList(t){
+  const sp=m=>' '.repeat(m.length);
+  const s=t.replace(/\S*@\S*/g,sp)
+    .replace(/\d{10,}/g,sp)
+    .replace(/\d{3,4}(?:[ \-]\d{3,4}){3,}/g,sp)
+    .replace(new RegExp('\\d{1,2}\\s*(?:'+MON+')[a-zأ-ي]*\\.?,?\\s*\\d{2,4}','gi'),sp)
+    .replace(new RegExp('(?:'+MON+')[a-zأ-ي]*\\.?\\s*\\d{1,2},?\\s*\\d{2,4}','gi'),sp)
+    .replace(/\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}/g,sp)
+    .replace(/\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM|ص|م)?/gi,sp);
+  const out=[];
+  for(const m of s.matchAll(BARE_RE)){const v=parseAmt(m[1]);if(v!=null&&v>0)out.push({v,idx:m.index})}
+  return out;
+}
+function amtList(t,o){
+  o=o||{};t=norm(t);
+  const grab=(re,out)=>{for(const m of t.matchAll(re)){const v=parseAmt(m[1]);if(v!=null&&v>0)out.push({v,idx:m.index})}};
+  let out=[];
+  grab(AMT_RE1,out);grab(AMT_RE2,out);                 /* رقم + عملة (EGP / جنيه / ج.م / LE / £) */
+  if(!out.length){grab(AMT_RE4,out);grab(AMT_RE5,out)} /* رقم جنب كلمة "المبلغ" / Amount / Total */
+  if(!out.length)grab(AMT_RE3,out);                    /* رقم بفواصل آلاف */
+  if(!out.length&&!o.nobare)out=bareList(t);           /* أي رقم عادي */
+  out.sort((a,b)=>a.idx-b.idx);return out;
+}
+function findAmt(t,o){const l=amtList(t,o);return l.length?l[0].v:null}
+/* أكبر رقم في الصورة (خط المبلغ دايمًا أكبر من باقي الإيصال) */
+function bigNum(d){
+  const ws=(d&&d.words)||[];
+  const hs=ws.map(x=>x.bbox?x.bbox.y1-x.bbox.y0:0).filter(h=>h>0).sort((a,b)=>a-b);
+  if(hs.length<4)return null;
+  const med=hs[hs.length>>1],mx=hs[hs.length-1];
+  let best=null,bh=0;
+  for(const x of ws){
+    if(!x.bbox||(x.confidence!=null&&x.confidence<40))continue;
+    const h=x.bbox.y1-x.bbox.y0;
+    const t=norm(x.text||'').replace(/[^\d.,]/g,'');
+    if(!t||!/\d/.test(t)||t.replace(/\D/g,'').length>9)continue;
+    const v=parseAmt(t);
+    if(v==null||v<=0)continue;
+    if(h>bh){bh=h;best=v}
+  }
+  return best!=null&&bh>=med*1.6&&bh>=mx*.7?best:null;
+}
+function voteAmt(list){const c={};list.filter(x=>x!=null).forEach(x=>c[x]=(c[x]||0)+1);const k=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];return k===undefined?null:parseFloat(k)}
 const emsg=e=>String((e&&e.message)||e||'خطأ غير معروف').slice(0,160);
 
 /* ===== تحميل المكتبات (مع بدائل لو CDN اتحجب) ===== */
@@ -217,18 +282,18 @@ let aiRun=0;const aiQ=[];
 function schedule(fn){
   return new Promise((res,rej)=>{
     const run=()=>{aiRun++;fn().then(res,rej).finally(()=>{aiRun--;const n=aiQ.shift();if(n)n()})};
-    aiRun<3?run():aiQ.push(run);
+    aiRun<6?run():aiQ.push(run);
   });
 }
 async function toB64(blob){
   const bm=await createImageBitmap(blob);
-  const sc=Math.min(1,1800/Math.max(bm.width,bm.height));
+  const sc=Math.min(1,1280/Math.max(bm.width,bm.height));
   const c=document.createElement('canvas');
   c.width=Math.round(bm.width*sc);c.height=Math.round(bm.height*sc);
   c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
-  return c.toDataURL('image/jpeg',.88).split(',')[1];
+  return c.toDataURL('image/jpeg',.8).split(',')[1];
 }
-const AI_PROMPT='This image is a bank transfer receipt (Egypt, e.g. InstaPay or a bank app), possibly in Arabic. Read ONLY what is printed. Never guess or invent digits. Return JSON only, in this exact shape: {"receipts":[{"account_numbers":["every account number printed in the receipt that has 12 or more digits, digits only, no spaces"],"status":"success or failed or unknown"}]}. Use one object per receipt in the image. Convert Arabic-Indic digits to Western digits. If a value is not readable use an empty string. If there is no receipt return {"receipts":[]}.';
+const AI_PROMPT='This image is a bank transfer receipt (Egypt, e.g. InstaPay or a bank app), possibly in Arabic. Read ONLY what is printed. Never guess or invent digits. Return JSON only, in this exact shape: {"receipts":[{"amount":"the transferred amount, digits and decimal point only, no commas or currency, e.g. 10995 or 10995.50","account_numbers":["every account number printed in the receipt that has 12 or more digits, digits only, no spaces"],"recipient_name":"the receiving party name exactly as printed (may be masked with asterisks)","status":"success or failed or unknown"}]}. The amount is usually the largest number near the top, next to EGP or جنيه; return it even if the currency is not visible. Use one object per receipt in the image. Convert Arabic-Indic digits to Western digits. If a value is not readable use an empty string. If there is no receipt return {"receipts":[]}.';
 function fromAI(j,target){
   const items=[];
   (Array.isArray(j&&j.receipts)?j.receipts:[]).forEach(rc=>{
@@ -242,7 +307,7 @@ function fromAI(j,target){
       else if(accs.length){type='bad';acc=accs.find(a=>a.length===target.length)||accs[0]}
       else{type='weak';acc=''}
     }
-    items.push({type,acc,failed});
+    items.push({type,acc,failed,amt:parseAmt(rc.amount),name:String(rc.recipient_name||'').trim().slice(0,60)});
   });
   return{items,failed:false};
 }
@@ -269,12 +334,18 @@ function cv(bm,o){
   const x=c.getContext('2d');
   x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
   x.filter='grayscale(1) '+(o.invert?'invert(1) ':'')+'contrast(1.4)';
-  x.drawImage(bm,0,y0,bm.width,sh,0,0,c.width,c.height);
+  if(o.noRed){
+    const t=document.createElement('canvas');t.width=c.width;t.height=c.height;
+    const tx=t.getContext('2d');tx.drawImage(bm,0,y0,bm.width,sh,0,0,c.width,c.height);
+    const id=tx.getImageData(0,0,t.width,t.height),d=id.data;
+    for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];if(r>110&&r-g>45&&r-b>45){d[i]=d[i+1]=d[i+2]=255}}
+    tx.putImageData(id,0,0);x.drawImage(t,0,0);
+  }else x.drawImage(bm,0,y0,bm.width,sh,0,0,c.width,c.height);
   return c;
 }
 function merge(ans,target){
   const mem=[];
-  ans.forEach((a,pi)=>a.items.forEach(it=>mem.push({d:it.acc,pi})));
+  ans.forEach((a,pi)=>a.items.forEach(it=>mem.push({d:it.acc,pi,amt:it.amt})));
   const cls=[];
   for(const m of mem){
     let c=cls.find(k=>k.len===m.d.length&&ham(k.rep,m.d)<=4);
@@ -301,7 +372,7 @@ function merge(ans,target){
     else type='weak';
     const byPass={};c.members.forEach(m=>{(byPass[m.pi]=byPass[m.pi]||[]).push(m)});
     let best=null;Object.keys(byPass).forEach(k=>{if(!best||byPass[k].length>best.length)best=byPass[k]});
-    out.push({type,acc,passes,group:best});
+    out.push({type,acc,passes,group:best,amt:voteAmt(c.members.map(m=>m.amt))});
   }
   if(out.some(o=>o.type!=='weak'))out=out.filter(o=>o.type!=='weak');else out=out.slice(0,1);
   return out;
@@ -313,24 +384,29 @@ async function deepRead(src,target,say){
     const blob=typeof src==='function'?await src():src;
     const bm=await createImageBitmap(blob);
     const ans=[];
-    const addText=t=>{const a=analyze(t,target);ans.push(a);return a};
+    const bigs=[],bares=[];
+    const addText=t=>{const a=analyze(t,target,{nobare:true});ans.push(a);bares.push(findAmt(t));return a};
+    const rd=async img=>{const d=(await w.recognize(img)).data||{};try{const b=bigNum(d);if(b!=null)bigs.push(b)}catch(e){}return d.text||''};
     const total=4;let k=0,okPasses=0,lastErr=null;
     const confident=()=>{
       const cl=merge(ans,target);
-      return cl.length===1&&(cl[0].type==='ok'||cl[0].passes>=2);
+      return cl.length===1&&(cl[0].type==='ok'||cl[0].passes>=2)&&(voteAmt(ans.map(a=>a.amt))!=null||bigs.length>0||k>=2);
     };
     const H=bm.height;
     const steps=[
       /* تمريرة سريعة: أرقام بس، دقة متوسطة */
-      async()=>{await setP(w,'11','0123456789 ');addText((await w.recognize(cv(bm,{tw:1100}))).data.text||'')},
-      async()=>{await setP(w,'3','');addText((await w.recognize(cv(bm))).data.text||'')},
-      async()=>{await setP(w,'3','');addText((await w.recognize(cv(bm,{invert:true}))).data.text||'')},
+      async()=>{await setP(w,'11',DIGWL);addText((await w.recognize(cv(bm,{tw:1100}))).data.text||'')},
+      /* تمريرة المبلغ: النص الكبير اللي فوق */
+      async()=>{await setP(w,'3','');addText(await rd(cv(bm,{h:Math.round(H*.55),tw:1400})))},
+      async()=>{await setP(w,'3','');addText(await rd(cv(bm,{noRed:true})))},
+      async()=>{await setP(w,'3','');addText(await rd(cv(bm)))},
+      async()=>{await setP(w,'3','');addText(await rd(cv(bm,{invert:true})))},
       async()=>{
         await setP(w,'6','');
         let t='';
         for(let b=0;b<4;b++){
           const y0=Math.max(0,Math.round(H*(b*.25-.04)));
-          t+=((await w.recognize(cv(bm,{y0,h:Math.round(H*.33)}))).data.text||'')+'\n';
+          t+=(await rd(cv(bm,{y0,h:Math.round(H*.33)})))+'\n';
         }
         addText(t);
       }
@@ -343,9 +419,12 @@ async function deepRead(src,target,say){
     try{await setP(w,'3','')}catch(e){}
     if(!okPasses)throw lastErr||new Error('تعذر قراءة الصورة');
     const cl=merge(ans,target);
+    const fb=voteAmt(bigs)!=null?voteAmt(bigs):voteAmt(bares);
+    if(cl.length===1&&cl[0].amt==null)cl[0].amt=fb;
     const items=[];
-    cl.forEach(c=>c.group.forEach(()=>items.push({type:c.type,acc:c.acc})));
-    return{items,failed:ans.some(a=>a.failed)};
+    cl.forEach(c=>c.group.forEach(()=>items.push({type:c.type,acc:c.acc,amt:c.amt})));
+    const am=voteAmt(ans.map(a=>a.amt));
+    return{items,failed:ans.some(a=>a.failed),amt:am!=null?am:fb};
   }finally{release(P)}
 }
 /* ===== التعرف على نوع الملف من محتواه ===== */
@@ -427,7 +506,7 @@ async function pages(items){
 
 /* ===== تحليل النص ===== */
 function ham(a,b){let n=0;for(let i=0;i<a.length;i++)if(a[i]!==b[i])n++;return n}
-function analyze(text,target){
+function analyze(text,target,o){
   const t=norm(text);
   const found=[];
   /* أرقام متصلة */
@@ -439,15 +518,19 @@ function analyze(text,target){
     if(d.length>=16&&d.length<=22&&!found.some(f=>f.idx<e&&f.end>s))found.push({d,idx:s,end:e});
   }
   found.sort((a,b)=>a.idx-b.idx);
-  const items=found.map(f=>{
+  const al=amtList(text,o);
+  const items=found.map((f,i)=>{
     let type='bad';
     if(f.d===target)type='ok';
     else if(f.d.length===target.length&&ham(f.d,target)<=2)type='near';
-    return{type,acc:f.d};
+    const prevEnd=i?found[i-1].end:-1,nextIdx=i<found.length-1?found[i+1].idx:Infinity;
+    let a=null;for(const x of al){if(x.idx<f.idx&&x.idx>prevEnd)a=x.v}
+    if(a==null){const y=al.find(x=>x.idx>=f.end&&x.idx<nextIdx);if(y)a=y.v}
+    return{type,acc:f.d,amt:a};
   });
   if(!items.some(i=>i.type==='ok')&&t.replace(/\D/g,'').includes(target))items.unshift({type:'ok',acc:target});
   const failed=/فشل|فاشل|مرفوض|failed|rejected|declined/i.test(text);
-  return{items,failed};
+  return{items,failed,amt:findAmt(text,o)};
 }
 
 /* ===== البطاقة ===== */
@@ -524,7 +607,7 @@ function mk(a,idx){
     if(!target){q('.st').textContent='اكتب رقم الحساب';return}
     q('.go').disabled=true;q('.res').hidden=false;q('.list').innerHTML='';
     const vd=q('.verdict');vd.className='verdict';vd.textContent='';
-    let ok=0,no=0,wa=0;const my=runId;
+    let ok=0,no=0,wa=0,total=0;const my=runId;
     const upd=()=>{q('.n1').textContent=ok;q('.n2').textContent=no;q('.n3').textContent=wa};upd();
     statusFn=m=>{q('.st').textContent=m};
     try{
@@ -554,9 +637,12 @@ function mk(a,idx){
         r.items.forEach((it,k)=>{
           const title=pg[i].label+(many?' (إيصال '+(k+1)+')':'');
           const info=['الحساب المقروء: '+(it.acc||'غير ظاهر')];
+          const amt=it.amt!=null?it.amt:r.amt;
+          info.push('المبلغ المقروء: '+(amt!=null?fmt(amt):'غير ظاهر'));
+          if(it.name)info.push('المستلم: '+it.name);
           if(it.type==='ok'){
             if(r.failed||it.failed){add('wa',title+' — الحساب مطابق لكن العملية تبدو غير ناجحة',info);wa++;beep('wa')}
-            else{add('ok',title+' — الحساب مطابق ✓',info);ok++;beep('ok')}
+            else{add('ok',title+' — الحساب مطابق ✓',info);ok++;total+=amt||0;beep('ok')}
           }else if(it.type==='weak'){
             add('wa',title+' — رقم الحساب غير مؤكد، راجعه يدويًا',info);wa++;beep('wa');
           }else if(it.type==='near'){
@@ -571,7 +657,7 @@ function mk(a,idx){
       if(no>0){vd.className='verdict no';vd.textContent='القرار: مرفوض'}
       else if(wa>0||!ok){vd.className='verdict wa';vd.textContent='القرار: يحتاج مراجعة يدوية'}
       else{vd.className='verdict ok';vd.textContent='القرار: مقبول'}
-      const s=document.createElement('small');s.textContent='إجمالي الإيصالات: '+tot+' · مطابق '+ok+' · غير مطابق '+no+' · تنبيه '+wa;vd.appendChild(s);
+      const s=document.createElement('small');s.textContent='إجمالي الإيصالات: '+tot+' · مطابق '+ok+' · غير مطابق '+no+' · تنبيه '+wa+(total?' · إجمالي مبالغ المطابق: '+fmt(total):'');vd.appendChild(s);
       q('.st').textContent='تم الانتهاء';
     }catch(e){q('.st').textContent='حصل خطأ: '+emsg(e)}
     q('.go').disabled=false;
