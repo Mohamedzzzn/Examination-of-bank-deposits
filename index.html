@@ -134,7 +134,7 @@ function bigNum(d){
   }
   return best!=null&&bh>=med*1.6&&bh>=mx*.7?best:null;
 }
-function voteAmt(list){const c={};list.filter(x=>x!=null).forEach(x=>c[x]=(c[x]||0)+1);const k=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];return k===undefined?null:parseFloat(k)}
+function voteAmt(list){const c={};list.filter(x=>x!=null).forEach(x=>c[x]=(c[x]||0)+1);const ks=Object.keys(c).sort((a,b)=>c[b]-c[a]||parseFloat(b)-parseFloat(a));return ks.length?parseFloat(ks[0]):null}
 const emsg=e=>String((e&&e.message)||e||'خطأ غير معروف').slice(0,160);
 
 /* ===== تحميل المكتبات (مع بدائل لو CDN اتحجب) ===== */
@@ -388,14 +388,17 @@ async function deepRead(src,target,say){
     const addText=t=>{const a=analyze(t,target,{nobare:true});ans.push(a);bares.push(findAmt(t));return a};
     const rd=async img=>{const d=(await w.recognize(img)).data||{};try{const b=bigNum(d);if(b!=null)bigs.push(b)}catch(e){}return d.text||''};
     const total=4;let k=0,okPasses=0,lastErr=null;
+    const amtConfirmed=()=>{const c={};ans.map(a=>a.amt).concat(bigs).filter(x=>x!=null).forEach(x=>c[x]=(c[x]||0)+1);return Object.values(c).some(n=>n>=2)};
     const confident=()=>{
       const cl=merge(ans,target);
-      return cl.length===1&&(cl[0].type==='ok'||cl[0].passes>=2)&&(voteAmt(ans.map(a=>a.amt))!=null||bigs.length>0||k>=2);
+      return cl.length===1&&(cl[0].type==='ok'||cl[0].passes>=2)&&(amtConfirmed()||k>=steps.length);
     };
     const H=bm.height;
     const steps=[
       /* تمريرة سريعة: أرقام بس، دقة متوسطة */
-      async()=>{await setP(w,'11',DIGWL);addText((await w.recognize(cv(bm,{tw:1100}))).data.text||'')},
+      async()=>{await setP(w,'11',DIGWL);addText(await rd(cv(bm,{tw:1100})))},
+      /* تمريرة المبلغ بحجم أصغر (الأرقام الكبيرة جدًا بتتقرا غلط) */
+      async()=>{await setP(w,'6','');addText(await rd(cv(bm,{h:Math.round(H*.55),tw:650})))},
       /* تمريرة المبلغ: النص الكبير اللي فوق */
       async()=>{await setP(w,'3','');addText(await rd(cv(bm,{h:Math.round(H*.55),tw:1400})))},
       async()=>{await setP(w,'3','');addText(await rd(cv(bm,{noRed:true})))},
@@ -419,12 +422,14 @@ async function deepRead(src,target,say){
     try{await setP(w,'3','')}catch(e){}
     if(!okPasses)throw lastErr||new Error('تعذر قراءة الصورة');
     const cl=merge(ans,target);
-    const fb=voteAmt(bigs)!=null?voteAmt(bigs):voteAmt(bares);
-    if(cl.length===1&&cl[0].amt==null)cl[0].amt=fb;
+    const pool=ans.map(a=>a.amt).concat(bigs).filter(x=>x!=null);
+    const best=voteAmt(pool);
+    const fb=best!=null?best:voteAmt(bares);
+    if(cl.length===1)cl[0].amt=fb;else cl.forEach(c=>{if(c.amt==null)c.amt=fb});
     const items=[];
     cl.forEach(c=>c.group.forEach(()=>items.push({type:c.type,acc:c.acc,amt:c.amt})));
-    const am=voteAmt(ans.map(a=>a.amt));
-    return{items,failed:ans.some(a=>a.failed),amt:am!=null?am:fb};
+    const alts=[...new Set(pool.filter(x=>x!==fb))];
+    return{items,failed:ans.some(a=>a.failed),amt:fb,alts};
   }finally{release(P)}
 }
 /* ===== التعرف على نوع الملف من محتواه ===== */
@@ -639,6 +644,7 @@ function mk(a,idx){
           const info=['الحساب المقروء: '+(it.acc||'غير ظاهر')];
           const amt=it.amt!=null?it.amt:r.amt;
           info.push('المبلغ المقروء: '+(amt!=null?fmt(amt):'غير ظاهر'));
+          if(r.alts&&r.alts.length)info.push('⚠ اتقرا كمان: '+r.alts.map(fmt).join('، ')+' — راجع المبلغ يدويًا');
           if(it.name)info.push('المستلم: '+it.name);
           if(it.type==='ok'){
             if(r.failed||it.failed){add('wa',title+' — الحساب مطابق لكن العملية تبدو غير ناجحة',info);wa++;beep('wa')}
